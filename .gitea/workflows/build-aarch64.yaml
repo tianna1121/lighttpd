@@ -43,12 +43,12 @@ jobs:
         run: |
           meson setup build --cross-file cross-aarch64.txt \
             --prefix=/usr \
-            -Dwith_pcre2=disabled \
-            -Dwith_zlib=disabled \
-            -Dwith_openssl=disabled \
-            -Dwith_lua=disabled \
-            -Dwith_brotli=disabled \
-            -Dwith_zstd=disabled \
+            -Dwith_pcre2=false \
+            -Dwith_zlib=false \
+            -Dwith_openssl=false \
+            -Dwith_lua=false \
+            -Dwith_brotli=false \
+            -Dwith_zstd=false \
             --default-library=static
           ninja -C build
           DESTDIR=$(pwd)/install ninja -C build install
