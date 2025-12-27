@@ -1,0 +1,71 @@
+name: Build lighttpd for AArch64
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+    env:
+      TZ: Asia/Shanghai
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y gcc-aarch64-linux-gnu make git file curl tzdata meson ninja-build pkg-config
+          ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+
+      - name: Clone repository
+        run: git clone --depth 1 http://gitea:3000/${{ github.repository }}.git .
+
+      - name: Create cross file
+        run: |
+          cat > cross-aarch64.txt << 'EOF'
+          [binaries]
+          c = 'aarch64-linux-gnu-gcc'
+          ar = 'aarch64-linux-gnu-ar'
+          strip = 'aarch64-linux-gnu-strip'
+          pkgconfig = 'pkg-config'
+
+          [host_machine]
+          system = 'linux'
+          cpu_family = 'aarch64'
+          cpu = 'aarch64'
+          endian = 'little'
+          EOF
+
+      - name: Build lighttpd
+        run: |
+          meson setup build --cross-file cross-aarch64.txt \
+            --prefix=/usr \
+            -Dwith_pcre2=disabled \
+            -Dwith_zlib=disabled \
+            -Dwith_openssl=disabled \
+            -Dwith_lua=disabled \
+            -Dwith_brotli=disabled \
+            -Dwith_zstd=disabled \
+            --default-library=static
+          ninja -C build
+          DESTDIR=$(pwd)/install ninja -C build install
+
+      - name: Package artifacts
+        run: |
+          cd install && tar -czvf ../lighttpd-aarch64.tar.gz .
+          cd .. && ls -lh lighttpd-aarch64.tar.gz
+
+      - name: Upload to Artifact Repository
+        env:
+          PLATFORM_URL: ${{ secrets.PLATFORM_URL }}
+          PLATFORM_TOKEN: ${{ secrets.PLATFORM_TOKEN }}
+        run: |
+          if [ -z "$PLATFORM_URL" ] || [ -z "$PLATFORM_TOKEN" ]; then exit 0; fi
+          VERSION="1.4.76.$(date +%Y%m%d%H%M%S)"
+          curl -X POST "${PLATFORM_URL}/api/v1/artifacts/" \
+            -H "Authorization: Bearer ${PLATFORM_TOKEN}" \
+            -F "name=lighttpd-aarch64" -F "description=Lighttpd web server (AArch64)" \
+            -F "version=${VERSION}" -F "file=@lighttpd-aarch64.tar.gz"

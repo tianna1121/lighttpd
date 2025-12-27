@@ -1,0 +1,76 @@
+name: Build lighttpd for LoongArch64
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+    env:
+      TZ: Asia/Shanghai
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update
+          apt-get install -y make git file curl tzdata wget xz-utils meson ninja-build pkg-config
+          ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+          wget -q https://github.com/loongson/build-tools/releases/download/2025.08.08/x86_64-cross-tools-loongarch64-binutils_2.45-gcc_15.1.0-glibc_2.42.tar.xz -O toolchain.tar.xz
+          mkdir -p /opt/loongarch64
+          tar -xf toolchain.tar.xz -C /opt/loongarch64 --strip-components=1
+          rm toolchain.tar.xz
+
+      - name: Clone repository
+        run: git clone --depth 1 http://gitea:3000/${{ github.repository }}.git .
+
+      - name: Create cross file
+        run: |
+          cat > cross-loongarch64.txt << 'EOF'
+          [binaries]
+          c = '/opt/loongarch64/bin/loongarch64-unknown-linux-gnu-gcc'
+          ar = '/opt/loongarch64/bin/loongarch64-unknown-linux-gnu-ar'
+          strip = '/opt/loongarch64/bin/loongarch64-unknown-linux-gnu-strip'
+          pkgconfig = 'pkg-config'
+
+          [host_machine]
+          system = 'linux'
+          cpu_family = 'loongarch64'
+          cpu = 'loongarch64'
+          endian = 'little'
+          EOF
+
+      - name: Build lighttpd
+        run: |
+          export PATH=/opt/loongarch64/bin:$PATH
+          meson setup build --cross-file cross-loongarch64.txt \
+            --prefix=/usr \
+            -Dwith_pcre2=disabled \
+            -Dwith_zlib=disabled \
+            -Dwith_openssl=disabled \
+            -Dwith_lua=disabled \
+            -Dwith_brotli=disabled \
+            -Dwith_zstd=disabled \
+            --default-library=static
+          ninja -C build
+          DESTDIR=$(pwd)/install ninja -C build install
+
+      - name: Package artifacts
+        run: |
+          cd install && tar -czvf ../lighttpd-loongarch64.tar.gz .
+          cd .. && ls -lh lighttpd-loongarch64.tar.gz
+
+      - name: Upload to Artifact Repository
+        env:
+          PLATFORM_URL: ${{ secrets.PLATFORM_URL }}
+          PLATFORM_TOKEN: ${{ secrets.PLATFORM_TOKEN }}
+        run: |
+          if [ -z "$PLATFORM_URL" ] || [ -z "$PLATFORM_TOKEN" ]; then exit 0; fi
+          VERSION="1.4.76.$(date +%Y%m%d%H%M%S)"
+          curl -X POST "${PLATFORM_URL}/api/v1/artifacts/" \
+            -H "Authorization: Bearer ${PLATFORM_TOKEN}" \
+            -F "name=lighttpd-loongarch64" -F "description=Lighttpd web server (LoongArch64)" \
+            -F "version=${VERSION}" -F "file=@lighttpd-loongarch64.tar.gz"
